@@ -1,0 +1,18 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "zelda"
+            }
+        ],
+        "Category": "System Information",
+        "Description": "Battery and charging status for Corsair Virtuoso XT headsets",
+        "Icon": "audio-headset",
+        "Id": "io.local.corsair.virtuoso",
+        "License": "GPL-2.0-or-later",
+        "Name": "Corsair Virtuoso XT",
+        "Version": "0.1.0"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0"
+}

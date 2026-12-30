@@ -1,0 +1,17 @@
+# Rust build artifacts
+/target/
+
+# Staged release binary installed into the KPackage by scripts/install.sh
+/plasmoid/contents/bin/
+
+# QML / JS compiled caches
+*.qmlc
+*.jsc
+
+# Editor and OS files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store

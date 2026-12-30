@@ -1,0 +1,30 @@
+import QtQuick
+import QtQuick.Controls as QQC2
+import org.kde.kirigami as Kirigami
+import org.kde.kcmutils as KCM
+
+KCM.SimpleKCM {
+    id: root
+
+    property alias cfg_pollIntervalSeconds: pollIntervalSpinBox.value
+    property alias cfg_showPercentageInPanel: showPercentageCheckBox.checked
+
+    Kirigami.FormLayout {
+        QQC2.SpinBox {
+            id: pollIntervalSpinBox
+            Kirigami.FormData.label: i18n("Poll interval:")
+            from: 10
+            to: 300
+            stepSize: 5
+            textFromValue: function(value) {
+                return i18n("%1 s", value)
+            }
+        }
+
+        QQC2.CheckBox {
+            id: showPercentageCheckBox
+            Kirigami.FormData.label: i18n("Panel:")
+            text: i18n("Show status text in panel")
+        }
+    }
+}
