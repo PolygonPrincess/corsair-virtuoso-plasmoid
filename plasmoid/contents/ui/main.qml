@@ -33,6 +33,10 @@ PlasmoidItem {
     readonly property bool hasNumericPercent: typeof percent === "number" && percent >= 0 && percent <= 100
     readonly property bool autoHideEnabled: Plasmoid.configuration.hideWhenInactive !== false
     readonly property bool shouldHide: autoHideEnabled && (deviceState === "off_or_sleeping" || deviceState === "disconnected")
+    readonly property bool isWiredMode: connectionMode === "wired"
+    readonly property bool showStatusBadgeIcon: isWiredMode || deviceState === "charging"
+    readonly property string statusBadgeIconName: isWiredMode ? "standard-connector" : "ac-adapter-symbolic"
+    readonly property string statusBadgeIconFallback: isWiredMode ? "drive-removable-media-usb-symbolic" : "battery-full-charging-symbolic"
 
     readonly property color semanticColor: {
         if (deviceState === "charging" || deviceState === "charged") {
@@ -55,7 +59,7 @@ PlasmoidItem {
         case "charged":
             return "FULL"
         case "charging":
-            return hasNumericPercent ? (percent + "% ⚡") : "⚡"
+            return hasNumericPercent ? (percent + "%") : ""
         case "discharging":
             return hasNumericPercent ? (percent + "%") : "--"
         case "off_or_sleeping":
@@ -72,7 +76,7 @@ PlasmoidItem {
         case "charging":
             return wiredUsbPresent ? i18n("Charging via USB") : i18n("Charging (External)")
         case "discharging":
-            return connectionMode === "wired" ? i18n("Wired USB") : i18n("2.4 GHz Slipstream")
+            return isWiredMode ? i18n("Wired USB") : i18n("2.4 GHz Slipstream")
         case "off_or_sleeping":
             return i18n("Asleep / Powered Off")
         default:
@@ -274,7 +278,7 @@ PlasmoidItem {
             id: compactLayout
             visible: !compactRoot.hideCompact
             anchors.centerIn: parent
-            columns: root.isVerticalPanel ? 1 : (compactRoot.showText ? 2 : 1)
+            columns: root.isVerticalPanel ? 1 : 3
             rowSpacing: Math.round(Kirigami.Units.smallSpacing / 2)
             columnSpacing: Math.max(2, Math.round(Kirigami.Units.smallSpacing * 0.75))
 
@@ -288,12 +292,23 @@ PlasmoidItem {
             }
 
             PlasmaComponents.Label {
-                visible: compactRoot.showText
+                visible: compactRoot.showText && root.compactStatusText !== ""
                 Layout.alignment: Qt.AlignCenter
                 text: root.compactStatusText
                 color: root.semanticColor
                 font.bold: true
                 font.pointSize: root.isVerticalPanel ? Kirigami.Theme.smallFont.pointSize : Kirigami.Theme.defaultFont.pointSize
+            }
+
+            Kirigami.Icon {
+                visible: root.showStatusBadgeIcon
+                Layout.alignment: Qt.AlignCenter
+                Layout.preferredWidth: Kirigami.Units.iconSizes.small
+                Layout.preferredHeight: Kirigami.Units.iconSizes.small
+                source: root.statusBadgeIconName
+                fallback: root.statusBadgeIconFallback
+                color: root.semanticColor
+                isMask: true
             }
         }
 
@@ -388,11 +403,15 @@ PlasmoidItem {
                     color: root.semanticColor
                 }
 
-                PlasmaComponents.Label {
-                    visible: root.charging && root.hasNumericPercent
-                    text: "⚡"
-                    color: Kirigami.Theme.positiveTextColor
-                    font.pointSize: Kirigami.Theme.defaultFont.pointSize * 1.4
+                Kirigami.Icon {
+                    visible: root.showStatusBadgeIcon
+                    Layout.alignment: Qt.AlignVCenter
+                    Layout.preferredWidth: Kirigami.Units.iconSizes.smallMedium
+                    Layout.preferredHeight: Kirigami.Units.iconSizes.smallMedium
+                    source: root.statusBadgeIconName
+                    fallback: root.statusBadgeIconFallback
+                    color: root.semanticColor
+                    isMask: true
                 }
 
                 Item {
@@ -447,6 +466,9 @@ PlasmoidItem {
                     text: {
                         if (root.isRefreshing) {
                             return i18n("Refreshing…")
+                        }
+                        if (root.isWiredMode) {
+                            return i18n("Wired USB mode")
                         }
                         if (root.wiredUsbPresent) {
                             return i18n("USB cable connected")
