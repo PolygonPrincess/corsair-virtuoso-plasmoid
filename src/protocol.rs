@@ -5,12 +5,10 @@ pub const REPORT_LEN: usize = 65;
 pub const EP_DIRECT: u8 = 0x08;
 pub const EP_HEADSET: u8 = 0x09;
 
-pub const CMD_MODE: u8 = 0x01;
 pub const CMD_QUERY: u8 = 0x02;
 
 pub const OP_BATTERY: u8 = 0x0f;
 pub const OP_CHARGE: u8 = 0x10;
-pub const OP_HEARTBEAT: u8 = 0x12;
 pub const OP_PROBE: u8 = 0x13;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,18 +50,6 @@ pub fn build_battery_query(endpoint: u8) -> [u8; REPORT_LEN] {
 
 pub fn build_charge_query(endpoint: u8) -> [u8; REPORT_LEN] {
     build_v2w_packet(endpoint, CMD_QUERY, &[OP_CHARGE])
-}
-
-pub fn build_enter_software_mode(endpoint: u8) -> [u8; REPORT_LEN] {
-    build_v2w_packet(endpoint, CMD_MODE, &[0x03, 0x00, 0x02])
-}
-
-pub fn build_heartbeat(endpoint: u8) -> [u8; REPORT_LEN] {
-    build_v2w_packet(endpoint, CMD_QUERY, &[OP_HEARTBEAT])
-}
-
-pub fn build_release_software_mode(endpoint: u8) -> [u8; REPORT_LEN] {
-    build_v2w_packet(endpoint, CMD_MODE, &[0x03, 0x00, 0x01])
 }
 
 pub fn is_valid_probe_reply(buf: &[u8]) -> bool {
@@ -231,6 +217,9 @@ pub fn format_hex(bytes: &[u8]) -> String {
 mod tests {
     use super::*;
 
+    const CMD_MODE: u8 = 0x01;
+    const OP_HEARTBEAT: u8 = 0x12;
+
     #[test]
     fn packet_construction_exact_65_bytes() {
         let probe = build_probe_packet();
@@ -245,16 +234,6 @@ mod tests {
         let chg = build_charge_query(EP_DIRECT);
         assert_eq!(&chg[..5], &[0x00, 0x02, 0x08, 0x02, 0x10]);
         assert!(chg[5..].iter().all(|&b| b == 0));
-
-        let enter = build_enter_software_mode(EP_HEADSET);
-        assert_eq!(&enter[..7], &[0x00, 0x02, 0x09, 0x01, 0x03, 0x00, 0x02]);
-        assert!(enter[7..].iter().all(|&b| b == 0));
-
-        let hb = build_heartbeat(EP_HEADSET);
-        assert_eq!(&hb[..5], &[0x00, 0x02, 0x09, 0x02, 0x12]);
-
-        let release = build_release_software_mode(EP_HEADSET);
-        assert_eq!(&release[..7], &[0x00, 0x02, 0x09, 0x01, 0x03, 0x00, 0x01]);
     }
 
     #[test]

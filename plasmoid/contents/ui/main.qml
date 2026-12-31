@@ -26,11 +26,13 @@ PlasmoidItem {
     )
     readonly property string quotedBinary: "'" + statusBinaryPath.replace(/'/g, "'\\''") + "'"
     readonly property string oneShotCommand: quotedBinary + " --json"
-    readonly property int effectiveIntervalSeconds: Math.max(5, Number(Plasmoid.configuration.pollIntervalSeconds) || 30)
+    readonly property int effectiveIntervalSeconds: Math.max(5, Number(Plasmoid.configuration.pollIntervalSeconds) || 10)
     readonly property string watchCommand: quotedBinary + " --json --watch-once --interval " + effectiveIntervalSeconds
 
     readonly property bool isVerticalPanel: Plasmoid.formFactor === PlasmaCore.Types.Vertical
     readonly property bool hasNumericPercent: typeof percent === "number" && percent >= 0 && percent <= 100
+    readonly property bool autoHideEnabled: Plasmoid.configuration.hideWhenInactive !== false
+    readonly property bool shouldHide: autoHideEnabled && (deviceState === "off_or_sleeping" || deviceState === "disconnected")
 
     readonly property color semanticColor: {
         if (deviceState === "charging" || deviceState === "charged") {
@@ -158,6 +160,16 @@ PlasmoidItem {
         ? fullRepresentation
         : compactRepresentation
 
+    Plasmoid.status: shouldHide
+        ? PlasmaCore.Types.HiddenStatus
+        : PlasmaCore.Types.ActiveStatus
+
+    onShouldHideChanged: {
+        if (shouldHide) {
+            expanded = false
+        }
+    }
+
     toolTipMainText: i18n("Virtuoso XT")
     toolTipSubText: {
         if (hasNumericPercent && (deviceState === "charging" || deviceState === "discharging" || deviceState === "charged")) {
@@ -245,14 +257,22 @@ PlasmoidItem {
         id: compactRoot
 
         readonly property bool showText: Plasmoid.configuration.showPercentageInPanel
+        readonly property bool inEditMode: Boolean(Plasmoid.containment && Plasmoid.containment.corona && Plasmoid.containment.corona.editMode)
+        readonly property bool hideCompact: root.shouldHide && !inEditMode
 
-        Layout.minimumWidth: root.isVerticalPanel ? Kirigami.Units.iconSizes.small : compactLayout.implicitWidth + Kirigami.Units.smallSpacing
-        Layout.minimumHeight: root.isVerticalPanel ? compactLayout.implicitHeight + Kirigami.Units.smallSpacing : Kirigami.Units.iconSizes.small
-        Layout.preferredWidth: compactLayout.implicitWidth + Kirigami.Units.smallSpacing
-        Layout.preferredHeight: compactLayout.implicitHeight + Kirigami.Units.smallSpacing
+        clip: true
+        implicitWidth: hideCompact ? 0 : (compactLayout.implicitWidth + Kirigami.Units.smallSpacing)
+        implicitHeight: hideCompact ? 0 : (compactLayout.implicitHeight + Kirigami.Units.smallSpacing)
+        Layout.minimumWidth: hideCompact ? 0 : (root.isVerticalPanel ? Kirigami.Units.iconSizes.small : compactLayout.implicitWidth + Kirigami.Units.smallSpacing)
+        Layout.minimumHeight: hideCompact ? 0 : (root.isVerticalPanel ? compactLayout.implicitHeight + Kirigami.Units.smallSpacing : Kirigami.Units.iconSizes.small)
+        Layout.preferredWidth: hideCompact ? 0 : (compactLayout.implicitWidth + Kirigami.Units.smallSpacing)
+        Layout.preferredHeight: hideCompact ? 0 : (compactLayout.implicitHeight + Kirigami.Units.smallSpacing)
+        Layout.maximumWidth: hideCompact ? 0 : Number.POSITIVE_INFINITY
+        Layout.maximumHeight: hideCompact ? 0 : Number.POSITIVE_INFINITY
 
         GridLayout {
             id: compactLayout
+            visible: !compactRoot.hideCompact
             anchors.centerIn: parent
             columns: root.isVerticalPanel ? 1 : (compactRoot.showText ? 2 : 1)
             rowSpacing: Math.round(Kirigami.Units.smallSpacing / 2)
@@ -278,6 +298,8 @@ PlasmoidItem {
         }
 
         MouseArea {
+            visible: !compactRoot.hideCompact
+            enabled: !compactRoot.hideCompact
             anchors.fill: parent
             acceptedButtons: Qt.LeftButton | Qt.MiddleButton
             onClicked: function(mouse) {

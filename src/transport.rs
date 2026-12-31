@@ -5,9 +5,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use crate::protocol::{
-    build_enter_software_mode, build_heartbeat, build_release_software_mode, format_hex, REPORT_LEN,
-};
+use crate::protocol::{format_hex, REPORT_LEN};
 
 pub struct HidrawTransport {
     fd: OwnedFd,
@@ -36,14 +34,6 @@ impl HidrawTransport {
             timeout_ms,
             debug,
         })
-    }
-
-    pub fn path(&self) -> &Path {
-        &self.path
-    }
-
-    pub fn timeout_ms(&self) -> i32 {
-        self.timeout_ms
     }
 
     /// Drain any stale queued packets from the kernel hidraw ring buffer.
@@ -306,54 +296,6 @@ impl Drop for HidLockGuard {
     fn drop(&mut self) {
         unsafe {
             libc::flock(self.fd.as_raw_fd(), libc::LOCK_UN);
-        }
-    }
-}
-
-/// RAII guard that enters V2W software mode on `enter` and guarantees
-/// hardware-mode restoration on `Drop`, even on timeouts or I/O errors.
-pub struct SoftwareModeGuard<'a> {
-    transport: &'a HidrawTransport,
-    endpoint: u8,
-    active: bool,
-}
-
-impl<'a> SoftwareModeGuard<'a> {
-    pub fn enter(transport: &'a HidrawTransport, endpoint: u8) -> io::Result<Self> {
-        if transport.debug {
-            eprintln!(
-                "[debug] {} entering software mode on ep={endpoint:#04x}",
-                transport.path().display()
-            );
-        }
-        transport.write_report(&build_enter_software_mode(endpoint))?;
-        let _ = transport.read_report(transport.timeout_ms().min(50));
-        transport.write_report(&build_heartbeat(endpoint))?;
-        let _ = transport.read_report(transport.timeout_ms().min(50));
-
-        Ok(Self {
-            transport,
-            endpoint,
-            active: true,
-        })
-    }
-}
-
-impl Drop for SoftwareModeGuard<'_> {
-    fn drop(&mut self) {
-        if self.active {
-            if self.transport.debug {
-                eprintln!(
-                    "[debug] {} releasing software mode on ep={:#04x}",
-                    self.transport.path().display(),
-                    self.endpoint
-                );
-            }
-            let _ = self
-                .transport
-                .write_report(&build_release_software_mode(self.endpoint));
-            self.transport.drain();
-            self.active = false;
         }
     }
 }

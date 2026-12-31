@@ -15,7 +15,7 @@ use protocol::{
     ChargeState, ResolutionInput, EP_DIRECT, EP_HEADSET,
 };
 use state::{ConnectionMode, DeviceState, DeviceStatus};
-use transport::{HidLockGuard, HidrawTransport, QueryMatch, SoftwareModeGuard};
+use transport::{HidLockGuard, HidrawTransport, QueryMatch};
 use watch::WatchWakeReason;
 
 struct CliArgs {
@@ -84,20 +84,13 @@ fn parse_args() -> Result<CliArgs, i32> {
     })
 }
 
-struct PollResult {
-    battery: Option<u8>,
-    charge: Option<ChargeState>,
-    explicit_error: bool,
-}
-
 fn poll_battery_and_charge(
     transport: &HidrawTransport,
     endpoint: u8,
     read_timeout_ms: i32,
-) -> PollResult {
+) -> (Option<u8>, Option<ChargeState>) {
     let mut valid_readings = 0usize;
     let mut last_battery: Option<u8> = None;
-    let mut explicit_error = false;
 
     for attempt in 0..3 {
         let mut got_error = false;
@@ -123,26 +116,26 @@ fn poll_battery_and_charge(
                 }
             }
             Ok((None, saw_any)) => {
-                if got_error {
-                    explicit_error = true;
-                }
-                // If the first attempt received nothing at all or an error status,
-                // stop early so sleeping/off latency stays well under 500 ms.
+                // If the first attempt received nothing at all, an error status, or failed,
+                // short-circuit immediately without running a second 0x10 charge query.
                 if attempt == 0 && (!saw_any || got_error) {
-                    break;
+                    return (None, None);
                 }
             }
-            Err(_) => break,
+            Err(_) => {
+                if attempt == 0 {
+                    return (None, None);
+                }
+                break;
+            }
         }
     }
 
-    let mut charge_error = false;
     let charge_state = transport
         .query_with_timeout(&build_charge_query(endpoint), read_timeout_ms, |buf| {
             if let Some(chg) = parse_charge_reply(buf, Some(endpoint)) {
                 QueryMatch::Matched(chg)
             } else if parse_query_error_status(buf, Some(endpoint)).is_some() {
-                charge_error = true;
                 QueryMatch::ErrorStatus
             } else {
                 QueryMatch::Ignore
@@ -151,15 +144,7 @@ fn poll_battery_and_charge(
         .ok()
         .and_then(|(val, _)| val);
 
-    if charge_error {
-        explicit_error = true;
-    }
-
-    PollResult {
-        battery: last_battery,
-        charge: charge_state,
-        explicit_error,
-    }
+    (last_battery, charge_state)
 }
 
 fn run(args: &CliArgs) -> DeviceStatus {
@@ -218,23 +203,10 @@ fn run(args: &CliArgs) -> DeviceStatus {
         };
         active_mode = mode;
 
-        let mut res = poll_battery_and_charge(&transport, target_ep, args.timeout_ms);
-        if res.battery.is_none() && res.charge.is_none() {
-            if res.explicit_error {
-                if args.debug {
-                    eprintln!(
-                        "[debug] {} explicit error status received; skipping software-mode fallback",
-                        cand.path.display()
-                    );
-                }
-            } else if let Ok(_guard) = SoftwareModeGuard::enter(&transport, target_ep) {
-                res = poll_battery_and_charge(&transport, target_ep, args.timeout_ms);
-            }
-        }
-
-        if res.battery.is_some() || res.charge.is_some() {
-            battery_percent = res.battery;
-            charge_state = res.charge;
+        let (bat, chg) = poll_battery_and_charge(&transport, target_ep, args.timeout_ms);
+        if bat.is_some() || chg.is_some() {
+            battery_percent = bat;
+            charge_state = chg;
             break;
         }
     }
@@ -246,6 +218,33 @@ fn run(args: &CliArgs) -> DeviceStatus {
         battery_percent,
         charge_state,
     })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WatchRetryPolicy {
+    None,
+    DeviceAdded { attempts: usize, delay_ms: u64 },
+    DeviceRemoved { delay_ms: u64 },
+}
+
+fn retry_policy_for(
+    wake_reason: Option<WatchWakeReason>,
+    status: &DeviceStatus,
+) -> WatchRetryPolicy {
+    if status.state != DeviceState::OffOrSleeping || status.wired_usb_present {
+        return WatchRetryPolicy::None;
+    }
+
+    match wake_reason {
+        Some(WatchWakeReason::DeviceAdded) => WatchRetryPolicy::DeviceAdded {
+            attempts: 3,
+            delay_ms: 1000,
+        },
+        Some(WatchWakeReason::DeviceRemoved) if status.mode == ConnectionMode::Wireless => {
+            WatchRetryPolicy::DeviceRemoved { delay_ms: 1500 }
+        }
+        _ => WatchRetryPolicy::None,
+    }
 }
 
 fn main() {
@@ -264,16 +263,29 @@ fn main() {
     let debug = args.debug;
     let mut status = run(&args);
 
-    if wake_reason == Some(WatchWakeReason::DeviceRemoved)
-        && status.state == DeviceState::OffOrSleeping
-        && status.mode == ConnectionMode::Wireless
-        && !status.wired_usb_present
-    {
-        if debug {
-            eprintln!("[debug] post-unplug wireless radio handoff retry in 1500ms");
+    match retry_policy_for(wake_reason, &status) {
+        WatchRetryPolicy::DeviceAdded { attempts, delay_ms } => {
+            for attempt in 1..=attempts {
+                if debug {
+                    eprintln!(
+                        "[debug] receiver added but headset not linked yet; retrying in {delay_ms}ms ({attempt}/{attempts})"
+                    );
+                }
+                std::thread::sleep(Duration::from_millis(delay_ms));
+                status = run(&args);
+                if status.state != DeviceState::OffOrSleeping || status.wired_usb_present {
+                    break;
+                }
+            }
         }
-        std::thread::sleep(Duration::from_millis(1500));
-        status = run(&args);
+        WatchRetryPolicy::DeviceRemoved { delay_ms } => {
+            if debug {
+                eprintln!("[debug] post-unplug wireless radio handoff retry in {delay_ms}ms");
+            }
+            std::thread::sleep(Duration::from_millis(delay_ms));
+            status = run(&args);
+        }
+        WatchRetryPolicy::None => {}
     }
 
     match serde_json::to_string(&status) {
@@ -289,5 +301,81 @@ fn main() {
             "[debug] query elapsed: {}ms",
             query_start.elapsed().as_millis()
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_status(
+        state: DeviceState,
+        mode: ConnectionMode,
+        wired_usb_present: bool,
+    ) -> DeviceStatus {
+        DeviceStatus {
+            state,
+            percent: None,
+            charging: state == DeviceState::Charging,
+            mode,
+            wired_usb_present,
+        }
+    }
+
+    #[test]
+    fn retry_policy_triggers_on_device_added_and_removed_when_asleep() {
+        let asleep_wireless = make_status(DeviceState::OffOrSleeping, ConnectionMode::Wireless, false);
+
+        assert_eq!(
+            retry_policy_for(Some(WatchWakeReason::DeviceAdded), &asleep_wireless),
+            WatchRetryPolicy::DeviceAdded {
+                attempts: 3,
+                delay_ms: 1000
+            }
+        );
+        assert_eq!(
+            retry_policy_for(Some(WatchWakeReason::DeviceRemoved), &asleep_wireless),
+            WatchRetryPolicy::DeviceRemoved { delay_ms: 1500 }
+        );
+    }
+
+    #[test]
+    fn retry_policy_skips_wired_disconnected_active_and_interval() {
+        let asleep_wired = make_status(DeviceState::OffOrSleeping, ConnectionMode::Wireless, true);
+        assert_eq!(
+            retry_policy_for(Some(WatchWakeReason::DeviceAdded), &asleep_wired),
+            WatchRetryPolicy::None
+        );
+        assert_eq!(
+            retry_policy_for(Some(WatchWakeReason::DeviceRemoved), &asleep_wired),
+            WatchRetryPolicy::None
+        );
+
+        let disconnected = DeviceStatus::disconnected();
+        assert_eq!(
+            retry_policy_for(Some(WatchWakeReason::DeviceAdded), &disconnected),
+            WatchRetryPolicy::None
+        );
+        assert_eq!(
+            retry_policy_for(Some(WatchWakeReason::DeviceRemoved), &disconnected),
+            WatchRetryPolicy::None
+        );
+
+        let active = make_status(DeviceState::Discharging, ConnectionMode::Wireless, false);
+        assert_eq!(
+            retry_policy_for(Some(WatchWakeReason::DeviceAdded), &active),
+            WatchRetryPolicy::None
+        );
+
+        let asleep_wireless = make_status(DeviceState::OffOrSleeping, ConnectionMode::Wireless, false);
+        assert_eq!(
+            retry_policy_for(Some(WatchWakeReason::IntervalElapsed), &asleep_wireless),
+            WatchRetryPolicy::None
+        );
+        assert_eq!(
+            retry_policy_for(Some(WatchWakeReason::PollError), &asleep_wireless),
+            WatchRetryPolicy::None
+        );
+        assert_eq!(retry_policy_for(None, &asleep_wireless), WatchRetryPolicy::None);
     }
 }

@@ -7,9 +7,12 @@
 
   <group name="General">
     <entry name="pollIntervalSeconds" type="Int">
-      <default>30</default>
+      <default>10</default>
     </entry>
     <entry name="showPercentageInPanel" type="Bool">
+      <default>true</default>
+    </entry>
+    <entry name="hideWhenInactive" type="Bool">
       <default>true</default>
     </entry>
   </group>

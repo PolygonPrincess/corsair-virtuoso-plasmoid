@@ -8,12 +8,13 @@ KCM.SimpleKCM {
 
     property alias cfg_pollIntervalSeconds: pollIntervalSpinBox.value
     property alias cfg_showPercentageInPanel: showPercentageCheckBox.checked
+    property alias cfg_hideWhenInactive: hideWhenInactiveCheckBox.checked
 
     Kirigami.FormLayout {
         QQC2.SpinBox {
             id: pollIntervalSpinBox
             Kirigami.FormData.label: i18n("Poll interval:")
-            from: 10
+            from: 5
             to: 300
             stepSize: 5
             textFromValue: function(value) {
@@ -25,6 +26,11 @@ KCM.SimpleKCM {
             id: showPercentageCheckBox
             Kirigami.FormData.label: i18n("Panel:")
             text: i18n("Show status text in panel")
+        }
+
+        QQC2.CheckBox {
+            id: hideWhenInactiveCheckBox
+            text: i18n("Hide when asleep or disconnected")
         }
     }
 }

@@ -5,8 +5,27 @@ use std::time::{Duration, Instant};
 
 use crate::discovery::{is_corsair_virtuoso_pid, CORSAIR_VID};
 
-const DEBOUNCE_QUIET: Duration = Duration::from_millis(250);
-const DEBOUNCE_MAX: Duration = Duration::from_millis(750);
+const ADD_DEBOUNCE_QUIET: Duration = Duration::from_millis(250);
+const ADD_DEBOUNCE_MAX: Duration = Duration::from_millis(750);
+const REMOVE_DEBOUNCE_QUIET: Duration = Duration::from_millis(50);
+const REMOVE_DEBOUNCE_MAX: Duration = Duration::from_millis(150);
+
+pub fn debounce_window(saw_add: bool) -> (Duration, Duration) {
+    if saw_add {
+        (ADD_DEBOUNCE_QUIET, ADD_DEBOUNCE_MAX)
+    } else {
+        (REMOVE_DEBOUNCE_QUIET, REMOVE_DEBOUNCE_MAX)
+    }
+}
+
+pub fn compute_debounce_deadline(
+    first_match: Instant,
+    latest_match: Instant,
+    saw_add: bool,
+) -> Instant {
+    let (quiet, max_window) = debounce_window(saw_add);
+    (latest_match + quiet).min(first_match + max_window)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WatchWakeReason {
@@ -189,9 +208,10 @@ pub fn wait_once(interval_secs: u64, debug: bool) -> WatchWakeReason {
     loop {
         let now = Instant::now();
         let effective_deadline = match (first_match, debounce_deadline) {
-            (Some(first), Some(debounce)) => debounce
-                .min(first + DEBOUNCE_MAX)
-                .min(overall_deadline),
+            (Some(first), Some(debounce)) => {
+                let (_, max_window) = debounce_window(saw_add);
+                debounce.min(first + max_window).min(overall_deadline)
+            }
             _ => overall_deadline,
         };
 
@@ -271,7 +291,7 @@ pub fn wait_once(interval_secs: u64, debug: bool) -> WatchWakeReason {
                 }
                 let hit = Instant::now();
                 let first = *first_match.get_or_insert(hit);
-                debounce_deadline = Some((hit + DEBOUNCE_QUIET).min(first + DEBOUNCE_MAX));
+                debounce_deadline = Some(compute_debounce_deadline(first, hit, saw_add));
                 if debug {
                     eprintln!("[debug] matched Corsair uevent ({action:?}); debouncing");
                 }
@@ -397,6 +417,41 @@ mod tests {
         assert_eq!(
             classify_wake_reason(true, true),
             WatchWakeReason::DeviceAdded
+        );
+    }
+
+    #[test]
+    fn split_debounce_windows_and_promotion() {
+        assert_eq!(
+            debounce_window(false),
+            (Duration::from_millis(50), Duration::from_millis(150))
+        );
+        assert_eq!(
+            debounce_window(true),
+            (Duration::from_millis(250), Duration::from_millis(750))
+        );
+
+        let t0 = Instant::now();
+
+        // Remove-only burst: +50ms quiet, capped at +150ms max
+        assert_eq!(
+            compute_debounce_deadline(t0, t0, false),
+            t0 + Duration::from_millis(50)
+        );
+        assert_eq!(
+            compute_debounce_deadline(t0, t0 + Duration::from_millis(120), false),
+            t0 + Duration::from_millis(150)
+        );
+
+        // Mid-burst promotion: remove at t0, then add at t0 + 30ms -> promoted to +250ms quiet (t0 + 280ms), max +750ms
+        let t_add = t0 + Duration::from_millis(30);
+        assert_eq!(
+            compute_debounce_deadline(t0, t_add, true),
+            t0 + Duration::from_millis(280)
+        );
+        assert_eq!(
+            compute_debounce_deadline(t0, t0 + Duration::from_millis(600), true),
+            t0 + Duration::from_millis(750)
         );
     }
 }
