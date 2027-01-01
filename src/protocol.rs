@@ -183,11 +183,15 @@ pub fn resolve_status(input: ResolutionInput) -> DeviceStatus {
     }
 
     if wired_usb_present {
+        let mode = match active_mode {
+            ConnectionMode::None => ConnectionMode::Wired,
+            m => m,
+        };
         return DeviceStatus {
             state: DeviceState::Charging,
             percent: None,
             charging: true,
-            mode: ConnectionMode::Wired,
+            mode,
             wired_usb_present: true,
         };
     }
@@ -513,6 +517,20 @@ mod tests {
         assert_eq!(s.percent, None);
         assert!(s.charging);
         assert_eq!(s.mode, ConnectionMode::Wired);
+        assert!(s.wired_usb_present);
+
+        // Wireless charging via 0x0a63 while headset is asleep/unlinked on 0x0a64
+        let s = resolve_status(ResolutionInput {
+            wired_usb_present: true,
+            wireless_usb_present: true,
+            active_mode: ConnectionMode::Wireless,
+            battery_percent: None,
+            charge_state: None,
+        });
+        assert_eq!(s.state, DeviceState::Charging);
+        assert_eq!(s.percent, None);
+        assert!(s.charging);
+        assert_eq!(s.mode, ConnectionMode::Wireless);
         assert!(s.wired_usb_present);
 
         // Completely disconnected

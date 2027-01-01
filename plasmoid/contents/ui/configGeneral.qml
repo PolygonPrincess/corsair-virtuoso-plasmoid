@@ -17,8 +17,12 @@ KCM.SimpleKCM {
             from: 5
             to: 300
             stepSize: 5
-            textFromValue: function(value) {
+            textFromValue: function(value, locale) {
                 return i18n("%1 s", value)
+            }
+            valueFromText: function(text, locale) {
+                var match = text.match(/\d+/)
+                return match ? parseInt(match[0], 10) : pollIntervalSpinBox.value
             }
         }
 

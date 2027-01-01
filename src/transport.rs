@@ -71,6 +71,7 @@ impl HidrawTransport {
             );
         }
 
+        let deadline = Instant::now() + Duration::from_millis(self.timeout_ms.max(0) as u64);
         let mut written = 0usize;
         while written < packet.len() {
             let n = unsafe {
@@ -85,7 +86,54 @@ impl HidrawTransport {
                 if err.raw_os_error() == Some(libc::EINTR) {
                     continue;
                 }
+                if err.raw_os_error() == Some(libc::EAGAIN)
+                    || err.raw_os_error() == Some(libc::EWOULDBLOCK)
+                {
+                    let now = Instant::now();
+                    if now >= deadline {
+                        return Err(io::Error::new(
+                            io::ErrorKind::TimedOut,
+                            "hidraw write timed out",
+                        ));
+                    }
+                    let remaining_ms = deadline
+                        .duration_since(now)
+                        .as_millis()
+                        .clamp(1, i32::MAX as u128) as i32;
+                    let mut pfd = libc::pollfd {
+                        fd: self.fd.as_raw_fd(),
+                        events: libc::POLLOUT,
+                        revents: 0,
+                    };
+                    let ret = unsafe { libc::poll(&mut pfd, 1, remaining_ms) };
+                    if ret < 0 {
+                        let poll_err = io::Error::last_os_error();
+                        if poll_err.raw_os_error() == Some(libc::EINTR) {
+                            continue;
+                        }
+                        return Err(poll_err);
+                    }
+                    if ret == 0 {
+                        return Err(io::Error::new(
+                            io::ErrorKind::TimedOut,
+                            "hidraw write timed out",
+                        ));
+                    }
+                    if (pfd.revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL)) != 0 {
+                        return Err(io::Error::new(
+                            io::ErrorKind::BrokenPipe,
+                            "hidraw device disconnected or errored",
+                        ));
+                    }
+                    continue;
+                }
                 return Err(err);
+            }
+            if n == 0 {
+                return Err(io::Error::new(
+                    io::ErrorKind::WriteZero,
+                    "zero-byte hidraw write",
+                ));
             }
             written += n as usize;
         }
@@ -250,7 +298,7 @@ impl HidLockGuard {
         let raw_fd = unsafe {
             libc::open(
                 c_path.as_ptr(),
-                libc::O_CREAT | libc::O_RDWR | libc::O_CLOEXEC,
+                libc::O_CREAT | libc::O_RDWR | libc::O_CLOEXEC | libc::O_NOFOLLOW,
                 0o600,
             )
         };

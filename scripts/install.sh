@@ -2,7 +2,7 @@
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-PLUGIN_ID="io.local.corsair.virtuoso"
+PLUGIN_ID="io.github.polygonprincess.corsairvirtuoso"
 BIN_NAME="corsair-virtuoso-status"
 PLASMOID_DIR="$REPO_DIR/plasmoid"
 STAGED_BIN="$PLASMOID_DIR/contents/bin/$BIN_NAME"
@@ -11,9 +11,22 @@ UDEV_DEST="/etc/udev/rules.d/70-corsair-virtuoso-xt.rules"
 OLD_UDEV="/etc/udev/rules.d/99-corsair-virtuoso-xt.rules"
 
 INSTALL_UDEV=false
-if [[ "${1:-}" == "--install-udev" ]]; then
-    INSTALL_UDEV=true
-fi
+for arg in "$@"; do
+    case "$arg" in
+        --install-udev)
+            INSTALL_UDEV=true
+            ;;
+        -h|--help)
+            echo "Usage: $0 [--install-udev]"
+            exit 0
+            ;;
+        *)
+            echo "Error: unknown argument: $arg" >&2
+            echo "Usage: $0 [--install-udev]" >&2
+            exit 2
+            ;;
+    esac
+done
 
 echo "==> Building release binary..."
 cargo build --release --manifest-path "$REPO_DIR/Cargo.toml"
@@ -22,8 +35,10 @@ echo "==> Staging binary into $STAGED_BIN..."
 install -Dm755 "$REPO_DIR/target/release/$BIN_NAME" "$STAGED_BIN"
 
 echo "==> Installing/upgrading Plasma 6 plasmoid ($PLUGIN_ID)..."
+UPGRADED=false
 if kpackagetool6 --type Plasma/Applet --show "$PLUGIN_ID" >/dev/null 2>&1; then
     kpackagetool6 --type Plasma/Applet --upgrade "$PLASMOID_DIR"
+    UPGRADED=true
 else
     kpackagetool6 --type Plasma/Applet --install "$PLASMOID_DIR"
 fi
@@ -44,6 +59,12 @@ else
         echo "Run the following to grant uaccess to 1b1c:0a62, 1b1c:0a63, and 1b1c:0a64:"
         echo "  ./scripts/install.sh --install-udev"
     fi
+fi
+
+if $UPGRADED; then
+    echo ""
+    echo "NOTE: Plasmoid upgraded. Restart Plasma to reload QML changes:"
+    echo "  systemctl --user restart plasma-plasmashell.service"
 fi
 
 echo "==> Done."

@@ -1,0 +1,68 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    name: Run Rust unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Run cargo test
+        run: cargo test --locked
+
+  build:
+    name: Build x86_64 .plasmoid
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build & packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends musl-tools zip file
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+
+      - name: Build static musl binary
+        env:
+          RUSTFLAGS: "-C target-feature=+crt-static"
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: musl-gcc
+        run: cargo build --release --locked --target x86_64-unknown-linux-musl
+
+      - name: Verify static binary
+        run: |
+          BIN="target/x86_64-unknown-linux-musl/release/corsair-virtuoso-status"
+          file "$BIN"
+          file "$BIN" | grep -qi "static"
+
+      - name: Package .plasmoid archive
+        run: |
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            VERSION="${{ github.ref_name }}"
+          else
+            VERSION="${{ github.ref_name }}-${GITHUB_SHA::7}"
+          fi
+
+          ARCHIVE="corsair-virtuoso-xt-${VERSION}-x86_64.plasmoid"
+          STAGE="$(mktemp -d)"
+          mkdir -p dist
+
+          cp -a plasmoid/. "$STAGE/"
+          rm -rf "$STAGE/contents/bin" "$STAGE/contents/udev"
+          install -Dm755 "target/x86_64-unknown-linux-musl/release/corsair-virtuoso-status" \
+            "$STAGE/contents/bin/corsair-virtuoso-status"
+          install -Dm644 "udev/70-corsair-virtuoso-xt.rules" \
