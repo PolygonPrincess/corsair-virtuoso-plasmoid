@@ -66,3 +66,46 @@ jobs:
           install -Dm755 "target/x86_64-unknown-linux-musl/release/corsair-virtuoso-status" \
             "$STAGE/contents/bin/corsair-virtuoso-status"
           install -Dm644 "udev/70-corsair-virtuoso-xt.rules" \
+            "$STAGE/contents/udev/70-corsair-virtuoso-xt.rules"
+          install -Dm644 "LICENSE" "$STAGE/LICENSE"
+
+          (cd "$STAGE" && zip -r "$GITHUB_WORKSPACE/dist/$ARCHIVE" .)
+          unzip -l "dist/$ARCHIVE"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plasmoid-x86_64
+          path: dist/*.plasmoid
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: plasmoid-x86_64
+          path: dist
+
+      - name: Add udev rule and checksums
+        run: |
+          cp udev/70-corsair-virtuoso-xt.rules dist/70-corsair-virtuoso-xt.rules
+          (cd dist && sha256sum *.plasmoid 70-corsair-virtuoso-xt.rules > SHA256SUMS.txt)
+          cat dist/SHA256SUMS.txt
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* \
+              --title "Corsair Virtuoso XT Plasmoid $TAG" \
+              --generate-notes
+          fi
